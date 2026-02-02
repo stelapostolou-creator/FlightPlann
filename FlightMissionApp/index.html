@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Drone Mission Planner Pro v10.6</title>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@latest/dist/leaflet-geoman.css" />
+    <link rel="manifest" href="manifest.json">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; margin: 0; background: #121212; color: white; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+        .panel { padding: 10px; background: #1e1e1e; display: flex; flex-wrap: wrap; gap: 10px; border-bottom: 2px solid #333; align-items: flex-end; }
+
+.group { 
+    display: flex; 
+    flex-direction: column; 
+    gap: 4px; 
+    flex: 1; 
+    min-width: 110px;
+    /* Αυτό ευθυγραμμίζει τα περιεχόμενα του flex στο κάτω μέρος */
+    justify-content: flex-end; 
+}
+
+.group label { 
+    font-size: 9px; 
+    color: #888; 
+    text-transform: uppercase; 
+    font-weight: bold; 
+    white-space: nowrap;
+    /* Εξασφαλίζουμε ότι το label δεν σπρώχνει περίεργα */
+    margin-bottom: auto; 
+}
+
+input, select { 
+    padding: 6px; 
+    background: #2d2d2d; 
+    border: 1px solid #444; 
+    color: white; 
+    border-radius: 4px; 
+    font-size: 11px; 
+    /* ΕΔΩ ΕΙΝΑΙ ΤΟ ΚΛΕΙΔΙ: */
+    height: 32px; 
+    line-height: 32px;
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+}
+
+        #map { flex-grow: 1; width: 100%; background: #000; }
+        .stats-bar { display: grid; grid-template-columns: repeat(7, 1fr); background: #111; padding: 12px; border-top: 1px solid #444; }
+        .stat-item { text-align: center; border-right: 1px solid #333; }
+        .stat-item:last-child { border-right: none; }
+        .stat-item label { color: #777; font-size: 9px; display: block; margin-bottom: 3px; text-transform: uppercase; }
+        .stat-item span { font-size: 15px; font-weight: bold; color: #e67e22; }
+        .controls { padding: 12px; display: flex; gap: 15px; justify-content: center; background: #181818; }
+        .btn { padding: 12px 30px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; color: white; text-transform: uppercase; font-size: 12px; min-width: 160px; }
+        .btn-clear { background: #c0392b; }
+        .btn-dl { background: #27ae60; border: 1px solid #2ecc71; }
+        .wp-number { background: #2980b9; color: white; border: 1px solid white; border-radius: 50%; text-align: center; font-size: 10px; font-weight: bold; line-height: 18px; width: 18px !important; height: 18px !important; }
+        .popup-data { color: #333; font-size: 11px; line-height: 1.5; min-width: 140px; }
+/* Ρυθμίσεις για οθόνες κινητών */
+@media (max-width: 600px) {
+    .panel {
+        display: grid;
+        grid-template-columns: 1fr 1fr; /* Χωρίζει τα κουμπιά σε 2 στήλες */
+        max-height: 40vh; /* Περιορίζει το ύψος του πάνελ */
+        overflow-y: auto; /* Προσθέτει scroll αν δεν χωράνε */
+        padding: 5px;
+    }
+    .group {
+        min-width: unset;
+    }
+    #map {
+        height: 60vh !important; /* Δίνει περισσότερο χώρο στον χάρτη */
+    }
+    button {
+        padding: 12px; /* Μεγαλύτερα κουμπιά για το δάχτυλο */
+        font-size: 14px;
+    }
+}
+    </style>
+</head>
+<body>
+
+<div class="panel">
+    <div class="group">
+        <label>Drone Model</label>
+        <select id="droneModel" onchange="updateDrone()">
+            <option value="m5p">Mini 5 Pro</option>
+            <option value="m4p">Mini 4 Pro</option>
+            <option value="a3s">Air 3S</option>
+            <option value="m3p">Mini 3 Pro</option>
+            <option value="m3c">Mavic 3 Classic</option>
+        </select>
+    </div>
+    <div class="group">
+        <label>Resolution</label>
+        <select id="resMode" onchange="updateIntervalOptions()"></select>
+    </div>
+<div class="group">
+    <label>Altitude (m)</label>
+    <input type="number" id="altInput" value="60" min="10" 
+           onchange="validateAndCalc(this)"
+           onkeydown="if(event.key === 'Enter') { this.blur(); }"
+           onkeypress="return (event.charCode >= 48 && event.charCode <= 57)"
+           onpaste="return false;">
+    <div id="altWarning" style="color: #e74c3c; font-size: 11px; position: absolute; top: 100%; left: 0; white-space: nowrap;"></div>
+</div>
+<div class="group">
+    <label>Overlap %</label>
+    <input type="number" id="overlapInput" min="60" max="95" value="70" 
+           oninput="calculate()" 
+           onkeydown="return false;" 
+           style="caret-color: transparent; cursor: default;">
+</div>
+
+    <div class="group">
+        <label>Interval (s)</label>
+        <select id="intervalInput" onchange="calculate()"></select>
+    </div>
+<div class="group" style="min-width: 170px;">
+    <label>Flight Direction</label>
+    <div style="display: flex; gap: 5px; align-items: center;">
+        <select id="anglePreset" onchange="applyPreset()" style="flex: 2;">
+            <option value="0">N-S (0°)</option>
+            <option value="90">E-W (90°)</option>
+            <option value="custom">Custom</option>
+        </select>
+<input type="number" id="customAngle" value="0" 
+       oninput="manualAngleChange()" 
+       onkeydown="return false;" 
+       style="flex: 1; width: 60px; caret-color: transparent; cursor: default;">
+    </div>
+</div>
+<div class="group">
+    <label>Gimbal Pitch</label>
+    <input type="number" id="gimbalAngle" value="-90" min="-90" max="0" 
+           oninput="calculate()" 
+           onkeydown="return false;" 
+           style="width: 70px; caret-color: transparent; cursor: default;">
+</div>
+<div class="group" style="min-width: 90px;">
+    <label>Mission Type</label>
+    <div style="display:flex; align-items:center; gap:5px; height:32px; cursor:pointer;" onclick="document.getElementById('doubleGrid').click()">
+        <input type="checkbox" id="doubleGrid" onchange="calculate()" style="width:16px; height:16px; margin:0;">
+        <span style="font-size: 9px; font-weight: bold;">DOUBLE GRID</span>
+    </div>
+</div>
+    <div class="group" style="min-width: 65px;">
+        <label>View</label>
+        <div style="display:flex; align-items:center; gap:5px; height:32px; cursor:pointer;" onclick="document.getElementById('showPhotos').click()">
+            <input type="checkbox" id="showPhotos" checked onchange="calculate()" style="width:16px; height:16px; margin:0;">
+            <span style="font-size: 9px; font-weight: bold;">PHOTOS</span>
+        </div>
+    </div>
+<div class="group" style="width: 120px;">
+        <label>Finish Action</label>
+        <select id="finishAction" style="width: 100%;">
+            <option value="goHome">Return to Home</option>
+            <option value="hover">Hover</option>
+
+        </select>
+    </div>
+</div>
+
+<div id="map"></div>
+
+<div class="stats-bar">
+    <div class="stat-item"><label>SPEED</label><span id="speedVal">0.0</span><small> m/s</small></div>
+    <div class="stat-item"><label>SPACING</label><span id="spacingVal">0.0</span><small> m</small></div>
+    <div class="stat-item"><label>GSD</label><span id="gsdVal" style="color:#27ae60">0.00</span><small> cm/px</small></div>
+    <div class="stat-item"><label>DISTANCE</label><span id="distVal">0</span><small> m</small></div>
+    <div class="stat-item"><label>TIME</label><span id="timeVal">0:00</span></div>
+    <div class="stat-item"><label>PHOTOS</label><span id="photoCount">0</span></div>
+    <div class="stat-item"><label>WAYPOINTS</label><span id="totalWP">0</span></div>
+</div>
+
+<div class="controls">
+    <button class="btn btn-clear" onclick="clearMap()">CLEAR ALL</button>
+    <button class="btn btn-dl" onclick="generateWPML()">DOWNLOAD KML</button>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@latest/dist/leaflet-geoman.min.js"></script>
+<script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
+
+<script>
+    const map = L.map('map').setView([37.9838, 23.7275], 17);
+    L.tileLayer('https://{s}.google.com/vt/lyrs=s,h&x={x}&y={y}&z={z}', { maxZoom: 20, subdomains: ['mt0','mt1','mt2','mt3'] }).addTo(map);
+
+    let activeArea = null;
+    let previewLayer = L.layerGroup().addTo(map);
+    let currentWaypoints = [];
+
+    map.pm.addControls({
+        position: 'topleft',
+        drawPolygon: true, drawRectangle: true, drawCircle: true,
+        drawMarker: false, drawCircleMarker: false, drawPolyline: false, drawText: false,
+        editMode: true, removalMode: true
+    });
+
+const droneDb = {
+   m5p: { id: 99, sensorW: 9.6, sensorH: 7.2, focal: 8.67, pxW: 8192, pxW_low: 4032, intervals: { "12 MP": [2, 3, 5, 7, 10], "50 MP": [5, 7, 10, 15] } },
+   m4p: { id: 99, sensorW: 9.6, sensorH: 7.2, focal: 6.72, pxW: 8064, pxW_low: 4032, intervals: { "12 MP": [2, 3, 5, 7, 10], "48 MP": [5, 7, 10, 15] } },
+   a3s: { id: 89, sensorW: 13.2, sensorH: 8.8, focal: 9.17, pxW: 8192, pxW_low: 4032, intervals: { "12 MP": [2, 3, 5, 7, 10], "50 MP": [5, 7, 10, 15] } },
+   m3p: { id: 71, sensorW: 9.73, sensorH: 7.3, focal: 6.72, pxW: 8064, pxW_low: 4032, intervals: { "12 MP": [2, 3, 5, 7, 10], "48 MP": [5, 7, 10, 15] } },
+   m3c: { id: 77, sensorW: 17.3, sensorH: 13.0, focal: 12.29, pxW: 5280, pxW_low: 5280, intervals: { "20 MP": [2, 3, 5, 7, 10] } }
+  };
+
+    map.on('pm:create', (e) => {
+        if (activeArea) map.removeLayer(activeArea);
+        activeArea = e.layer;
+        calculate();
+        activeArea.on('pm:edit', calculate);
+    });
+
+// Όταν διαλέγεις από το Dropdown
+function applyPreset() {
+    const preset = document.getElementById('anglePreset').value;
+    if (preset !== "custom") {
+        document.getElementById('customAngle').value = preset;
+    }
+    calculate();
+}
+
+function validateAndCalc(input) {
+    let val = parseFloat(input.value);
+
+    // 1. Αν είναι κάτω από 10 ή κενό, το κάνουμε 10
+    if (isNaN(val) || val < 10) {
+        val = 10;
+        input.value = 10;
+    }
+
+    // 2. Τώρα που είμαστε σίγουροι ότι το νούμερο είναι ασφαλές, υπολογίζουμε
+    calculate(); 
+}
+
+
+function manualAngleChange() {
+    const input = document.getElementById('customAngle');
+    let angle = parseInt(input.value);
+    const presetSelect = document.getElementById('anglePreset');
+
+    // Έλεγχος για το "κύκλωμα" των μοιρών
+   if (isNaN(angle)) angle = 0;
+
+    // Τώρα που βγάλαμε τα min/max από το HTML, 
+    // η JavaScript μπορεί να "δει" το 360 ή το -1
+    if (angle > 359) {
+        angle = 0;
+    } else if (angle < 0) {
+        angle = 359;
+    }
+    
+    // Ενημερώνουμε την τιμή στο input πεδίο
+    input.value = angle;
+
+    // Η δική σου λογική για τα presets
+    if (angle === 0) {
+        presetSelect.value = "0";
+    } else if (angle === 90) {
+        presetSelect.value = "90";
+    } else {
+        presetSelect.value = "custom";
+    }
+
+    calculate();
+}
+
+    function updateDrone() {
+        const dKey = document.getElementById('droneModel').value;
+        const resS = document.getElementById('resMode');
+        resS.innerHTML = '';
+        Object.keys(droneDb[dKey].intervals).forEach(r => resS.add(new Option(r, r)));
+        updateIntervalOptions();
+    }
+
+    function updateIntervalOptions() {
+        const dKey = document.getElementById('droneModel').value;
+        const rMode = document.getElementById('resMode').value;
+        const intSelect = document.getElementById('intervalInput');
+        intSelect.innerHTML = ''; 
+        droneDb[dKey].intervals[rMode].forEach(sec => intSelect.add(new Option(sec + " s", sec)));
+        calculate();
+    }
+
+// 1. Πρώτα η βοηθητική συνάρτηση
+function generateGrid(polyGeo, angle, spacing, photoDist) {
+    const bbox = turf.bbox(polyGeo);
+    const diag = turf.distance(turf.point([bbox[0], bbox[1]]), turf.point([bbox[2], bbox[3]]), {units: 'meters'});
+    const center = turf.center(polyGeo);
+    let pts = [];
+    let photos = [];
+
+    for (let i = -diag; i <= diag; i += spacing) {
+        const line = turf.lineString([
+            turf.destination(center, diag, angle, {units: 'meters'}).geometry.coordinates,
+            turf.destination(center, diag, angle + 180, {units: 'meters'}).geometry.coordinates
+        ]);
+        const offset = turf.lineOffset(line, i, {units: 'meters'});
+        const intersect = turf.lineIntersect(offset, polyGeo);
+        
+        if (intersect.features.length >= 2) {
+            let p1 = intersect.features[0].geometry.coordinates;
+            let p2 = intersect.features[intersect.features.length - 1].geometry.coordinates;
+            
+            if (pts.length > 0) {
+                const lastPt = pts[pts.length - 1];
+                if (turf.distance(turf.point(lastPt), turf.point(p2)) < turf.distance(turf.point(lastPt), turf.point(p1))) {
+                    [p1, p2] = [p2, p1];
+                }
+            }
+            pts.push(p1, p2);
+            
+            const legDist = turf.distance(turf.point(p1), turf.point(p2), {units: 'meters'});
+            for(let d=0; d<=legDist; d+=photoDist) {
+                photos.push(turf.along(turf.lineString([p1, p2]), d, {units: 'meters'}).geometry.coordinates);
+            }
+        }
+    }
+    return { pts, photos }; // Επιστρέφει 'photos'
+}
+
+// 2. Μετά η κύρια calculate
+function calculate() {
+    if (!activeArea) return;
+    previewLayer.clearLayers();
+    currentWaypoints = [];
+let alt = parseFloat(document.getElementById('altInput').value) || 60;
+if (alt < 10) alt = 10; // "Κόφτης" ασφαλείας μέσα στους υπολογισμούς
+
+    const drone = droneDb[document.getElementById('droneModel').value];
+    const resMode = document.getElementById('resMode').value;
+
+    const overlap = (parseFloat(document.getElementById('overlapInput').value) || 70) / 100;
+    const interval = parseFloat(document.getElementById('intervalInput').value) || 2;
+    const angle = parseFloat(document.getElementById('customAngle').value) || 0;
+    const gimbal = parseInt(document.getElementById('gimbalAngle').value) || -90;
+    const showPhotos = document.getElementById('showPhotos').checked;
+
+    const isHighRes = resMode.includes("48") || resMode.includes("50");
+    const currentPxW = isHighRes ? drone.pxW : drone.pxW_low;
+    const gsd = (alt * drone.sensorW) / (drone.focal * currentPxW) * 100;
+
+    const groundW = (drone.sensorW * alt) / drone.focal;
+    const groundH = (drone.sensorH * alt) / drone.focal;
+    const spacing = groundW * (1 - overlap); 
+    const photoDist = groundH * (1 - overlap); 
+    let speed = Math.round((photoDist / interval) * 10) / 10;
+    if (speed > 15) speed = 15;
+
+// --- CIRCLE / ORBIT ---
+    if (activeArea instanceof L.Circle) {
+        const center = activeArea.getLatLng();
+        const radius = activeArea.getRadius();
+        
+        // 1. Υπολογισμός Slant Range (Διαγώνιος απόσταση drone-στόχου)
+        const slantRange = Math.sqrt(Math.pow(alt, 2) + Math.pow(radius, 2));
+        
+        // 2. Υπολογισμός πραγματικού Ground Width λόγω διαγωνίου
+        const currentGroundW = (drone.sensorW * slantRange) / drone.focal;
+        
+        // 3. Υπολογισμός απόστασης ανά λήψη βάσει Overlap
+        const arcDistBetweenPhotos = currentGroundW * (1 - overlap);
+        
+        // 4. Υπολογισμός Ταχύτητας (V = D / T)
+        let orbitSpeed = Math.round((arcDistBetweenPhotos / interval) * 10) / 10;
+        if (orbitSpeed > 15) orbitSpeed = 15; // Limit speed
+        if (orbitSpeed < 0.5) orbitSpeed = 0.5;
+
+        // 5. Υπολογισμός αριθμού φωτογραφιών σε έναν πλήρη κύκλο
+        const circumference = 2 * Math.PI * radius;
+        const orbitPhotoCount = Math.max(1, Math.floor(circumference / arcDistBetweenPhotos));
+
+        // Δημιουργία των Waypoints (κρατάμε 24 για ομαλό σχήμα)
+        for (let i = 0; i < 360; i += 15) { // 360/15 = 24 points
+            const dest = turf.destination([center.lng, center.lat], radius, i, {units: 'meters'});
+            const coords = dest.geometry.coordinates;
+            
+
+            currentWaypoints.push({ 
+                lat: coords[1], 
+                lon: coords[0], 
+                alt: alt, 
+                speed: orbitSpeed,  
+                gimbal: gimbal, 
+                poi: { lat: center.lat, lon: center.lng }
+            });
+        }
+
+// --- Σχεδιασμός σημείων φωτογραφιών για τον κύκλο ---
+if (showPhotos) {
+    // Υπολογίζουμε τη γωνία σε μοίρες που αντιστοιχεί στο spacing
+    // angle = (arcLength / radius) * (180 / PI)
+    const angleStep = (arcDistBetweenPhotos / radius) * (180 / Math.PI);
+    
+    for (let i = 0; i < 360; i += angleStep) {
+        const photoDest = turf.destination([center.lng, center.lat], radius, i, {units: 'meters'});
+        const pCoords = photoDest.geometry.coordinates;
+        L.circleMarker([pCoords[1], pCoords[0]], {
+            radius: 3,
+            color: '#e74c3c',
+            fillOpacity: 1
+        }).addTo(previewLayer);
+    }
+}
+
+        drawMission(currentWaypoints, orbitSpeed, arcDistBetweenPhotos, gsd, circumference, showPhotos, true, orbitPhotoCount);
+        return;
+    }
+
+    const polyGeo = activeArea.toGeoJSON();
+    
+    // Grid 1
+    let grid1 = generateGrid(polyGeo, angle, spacing, photoDist);
+    let finalPts = grid1.pts;
+    let finalPhotos = grid1.photos; // Διορθώθηκε από photoMarkers σε photos
+
+    // Grid 2 (Double Grid)
+    const doubleGridEl = document.getElementById('doubleGrid');
+    if (doubleGridEl && doubleGridEl.checked) {
+        let grid2 = generateGrid(polyGeo, angle + 90, spacing, photoDist);
+        if (grid2.pts.length > 0) {
+            const last1 = finalPts[finalPts.length - 1];
+            const first2 = grid2.pts[0];
+            const last2 = grid2.pts[grid2.pts.length - 1];
+
+            if (turf.distance(turf.point(last1), turf.point(last2)) < turf.distance(turf.point(last1), turf.point(first2))) {
+                grid2.pts.reverse();
+                grid2.photos.reverse();
+            }
+            finalPts = finalPts.concat(grid2.pts);
+            finalPhotos = finalPhotos.concat(grid2.photos);
+        }
+    }
+
+    finalPts.forEach((p, idx) => {
+        let h = 0;
+        if (idx < finalPts.length - 1) h = (turf.bearing(turf.point(p), turf.point(finalPts[idx+1])) + 360) % 360;
+        else if (idx > 0) h = (turf.bearing(turf.point(finalPts[idx-1]), turf.point(p)) + 360) % 360;
+        currentWaypoints.push({ lat: p[1], lon: p[0], alt, speed, heading: h, gimbal });
+    });
+
+    if (showPhotos) {
+        finalPhotos.forEach(p => L.circleMarker([p[1], p[0]], {radius: 2, color: '#e67e22', stroke: false, fillOpacity: 0.8}).addTo(previewLayer));
+    }
+
+    const totalDist = finalPts.length > 1 ? turf.length(turf.lineString(finalPts), {units: 'meters'}) : 0;
+    drawMission(currentWaypoints, speed, spacing, gsd, totalDist, showPhotos, false, finalPhotos.length);
+}
+
+function drawMission(wps, speed, spacing, gsd, dist, showPhotos, isOrbit, pCount) {
+    const coords = wps.map(w => [w.lat, w.lon]);
+    L.polyline(coords, { color: '#3498db', weight: 2, dashArray: '5, 10' }).addTo(previewLayer);
+    
+    wps.forEach((w, i) => {
+        L.marker([w.lat, w.lon], { icon: L.divIcon({ className: 'wp-number', html: i+1 }) })
+        .addTo(previewLayer).bindPopup(`
+            <div class="popup-data">
+                <b style="display:block; text-align:center;">WAYPOINT ${i+1}</b><hr style="margin:5px 0; border:0; border-top:1px solid #eee;">
+                <b>LAT:</b> ${w.lat.toFixed(7)}<br><b>LON:</b> ${w.lon.toFixed(7)}<br>
+                <b>Alt:</b> <i style="color:#e67e22">${w.alt}m</i><br><b>Speed:</b> <i style="color:#e67e22">${speed}m/s</i><br>
+                <b>Heading:</b> ${Math.round(w.heading)}°<br><b>Gimbal:</b> <b style="color:#d35400">${w.gimbal}°</b>
+            </div>`);
+    });
+
+// 1. Υπολογισμός χρόνου (dist είναι η απόσταση, speed η ταχύτητα)
+    // Προσθέτουμε λίγο χρόνο για τις στροφές στα waypoints (wps.length * 2 δευτερόλεπτα)
+    const timeInMinutes = (dist / (speed || 1) + (wps.length * 2)) / 60;
+
+    // 2. Ενημέρωση στατιστικών
+    // Προσοχή: Χρησιμοποιούμε το pCount που υπολογίσαμε στην calculate() 
+    // είτε είναι Grid είτε είναι Orbit.
+    updateStats(speed, spacing, gsd, dist, timeInMinutes, pCount, wps.length);
+}
+
+function updateStats(s, sp, g, d, t, ph, wp) {
+    document.getElementById('speedVal').innerText = s.toFixed(1);
+    document.getElementById('spacingVal').innerText = sp.toFixed(1);
+    document.getElementById('gsdVal').innerText = g.toFixed(2);
+    document.getElementById('distVal').innerText = Math.round(d);
+    document.getElementById('timeVal').innerText = Math.floor(t) + ":" + Math.round((t % 1) * 60).toString().padStart(2,'0');
+    document.getElementById('photoCount').innerText = ph || 0;
+    document.getElementById('totalWP').innerText = wp || 0;
+}
+
+function clearMap() {
+    if (activeArea) map.removeLayer(activeArea);
+    activeArea = null; previewLayer.clearLayers(); currentWaypoints = [];
+    updateStats(0,0,0,0,0,0,0);
+}
+
+async function generateWPML() {
+    if (currentWaypoints.length === 0) return alert("Σχεδίασε μια διαδρομή!");
+
+    const zip = new JSZip();
+    const wpmz = zip.folder("wpmz");
+    const currentTime = Date.now();
+    const drone = droneDb[document.getElementById('droneModel').value];
+    const finishActionValue = document.getElementById('finishAction')?.value || 'goHome';
+    const speed = document.getElementById('speedVal').innerText;
+
+const waypointsXML = currentWaypoints.map((w, i) => {
+    // Δημιουργούμε το Action Group ΜΟΝΟ για το πρώτο Waypoint (index 0)
+    let actionGroup = "";
+    if (i === 0) {
+        actionGroup = `
+        <wpml:actionGroup>
+            <wpml:actionGroupId>0</wpml:actionGroupId>
+            <wpml:actionGroupStartIndex>0</wpml:actionGroupStartIndex>
+            <wpml:actionGroupEndIndex>0</wpml:actionGroupEndIndex>
+            <wpml:actionGroupMode>parallel</wpml:actionGroupMode>
+            <wpml:actionTrigger>
+                <wpml:actionTriggerType>reachPoint</wpml:actionTriggerType>
+            </wpml:actionTrigger>
+            <wpml:action>
+                <wpml:actionId>0</wpml:actionId>
+                <wpml:actionActuatorFunc>gimbalRotate</wpml:actionActuatorFunc>
+                <wpml:actionActuatorFuncParam>
+                    <wpml:gimbalHeadingYawBase>aircraft</wpml:gimbalHeadingYawBase>
+                    <wpml:gimbalRotateMode>absoluteAngle</wpml:gimbalRotateMode>
+                    <wpml:gimbalPitchRotateEnable>1</wpml:gimbalPitchRotateEnable>
+                    <wpml:gimbalPitchRotateAngle>${w.gimbal || -90}</wpml:gimbalPitchRotateAngle>
+                    <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
+                </wpml:actionActuatorFuncParam>
+            </wpml:action>
+
+            <wpml:action>
+                <wpml:actionId>1</wpml:actionId>
+                <wpml:actionActuatorFunc>startIntervalShot</wpml:actionActuatorFunc>
+                <wpml:actionActuatorFuncParam>
+                    <wpml:timeInterval>${w.interval || 5}</wpml:timeInterval>
+                    <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
+                </wpml:actionActuatorFuncParam>
+            </wpml:action>
+        </wpml:actionGroup>`;
+    }
+    else if (i === currentWaypoints.length - 1) {
+        actionGroup = `
+        <wpml:actionGroup>
+            <wpml:actionGroupId>1</wpml:actionGroupId>
+            <wpml:actionGroupStartIndex>${i}</wpml:actionGroupStartIndex> 
+            <wpml:actionGroupEndIndex>${i}</wpml:actionGroupEndIndex>
+            <wpml:actionGroupMode>parallel</wpml:actionGroupMode>
+            <wpml:actionTrigger>
+                <wpml:actionTriggerType>reachPoint</wpml:actionTriggerType>
+            </wpml:actionTrigger>
+            <wpml:action>
+                <wpml:actionId>0</wpml:actionId>
+                <wpml:actionActuatorFunc>stopIntervalShot</wpml:actionActuatorFunc>
+                <wpml:actionActuatorFuncParam>
+                    <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
+                </wpml:actionActuatorFuncParam>
+            </wpml:action>
+        </wpml:actionGroup>`;
+    }
+
+// 2. Δυναμικό Heading Section
+    // Αν το waypoint έχει αντικείμενο poi, βάλε smoothPointToPoint, αλλιώς followWayline
+
+    const headingSection = w.poi ? `
+        <wpml:waypointHeadingParam>
+            <wpml:waypointHeadingMode>smoothPointToPoint</wpml:waypointHeadingMode>
+            <wpml:waypointPoiPoint>${w.poi.lat.toFixed(7)},${w.poi.lon.toFixed(7)},0</wpml:waypointPoiPoint>
+            <wpml:waypointHeadingAngle>0</wpml:waypointHeadingAngle>
+            <wpml:waypointHeadingPathMode>followBadArc</wpml:waypointHeadingPathMode>
+        </wpml:waypointHeadingParam>` : `
+        <wpml:waypointHeadingParam>
+            <wpml:waypointHeadingMode>followWayline</wpml:waypointHeadingMode>
+            <wpml:waypointHeadingPathMode>followBadArc</wpml:waypointHeadingPathMode>
+        </wpml:waypointHeadingParam>`;
+
+    return `
+    <Placemark>
+        <Point><coordinates>${w.lon},${w.lat}</coordinates></Point>
+        <wpml:index>${i}</wpml:index>
+        <wpml:executeHeight>${w.alt}</wpml:executeHeight> 
+        ${headingSection} 
+        <wpml:waypointTurnParam>
+            <wpml:waypointTurnMode>toPointAndPassWithContinuityCurvature</wpml:waypointTurnMode>
+            <wpml:waypointTurnDampingDist>0.2</wpml:waypointTurnDampingDist>
+        </wpml:waypointTurnParam>
+        <wpml:useStraightLine>0</wpml:useStraightLine>
+        ${actionGroup}
+    </Placemark>`;
+}).join('');
+
+
+
+
+    const waylinesContent = `<?xml version="1.0" encoding="UTF-8"?>
+    <kml xmlns="http://www.opengis.net/kml/2.2" xmlns:wpml="http://www.dji.com/wpmz/1.0.2">
+	<Document>
+		<wpml:missionConfig>
+		<wpml:flyToWaylineMode>safely</wpml:flyToWaylineMode>
+        <wpml:finishAction>${finishActionValue}</wpml:finishAction>
+        <wpml:exitOnRCLost>goContinue</wpml:exitOnRCLost>
+        <wpml:executeRCLostAction>goHome</wpml:executeRCLostAction>
+        <wpml:globalTransitionalSpeed>5</wpml:globalTransitionalSpeed>
+	<wpml:droneInfo>
+				<wpml:droneEnumValue>${drone.id}</wpml:droneEnumValue>
+				<wpml:droneSubEnumValue>0</wpml:droneSubEnumValue>
+         </wpml:droneInfo>
+         </wpml:missionConfig>
+         <Folder>
+			<wpml:templateId>0</wpml:templateId>
+			<wpml:executeHeightMode>relativeToStartPoint</wpml:executeHeightMode>
+			<wpml:waylineId>0</wpml:waylineId>
+			<wpml:distance>0</wpml:distance>
+			<wpml:duration>0</wpml:duration>
+                        <wpml:autoFlightSpeed>${speed}</wpml:autoFlightSpeed>
+			${waypointsXML}
+    </Folder>
+  </Document>
+</kml>`;
+
+const templateContent = `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:wpml="http://www.dji.com/wpmz/1.0.2">
+  <Document>
+    <wpml:author>fly</wpml:author>
+    <wpml:createTime>${currentTime}</wpml:createTime>
+    <wpml:updateTime>${currentTime}</wpml:updateTime>
+    <wpml:missionConfig>
+      <wpml:flyToWaylineMode>safely</wpml:flyToWaylineMode>
+      <wpml:finishAction>${finishActionValue}</wpml:finishAction>
+      <wpml:exitOnRCLost>executeLostAction</wpml:exitOnRCLost>
+      <wpml:executeRCLostAction>goHome</wpml:executeRCLostAction>
+      <wpml:globalTransitionalSpeed>5</wpml:globalTransitionalSpeed>
+      <wpml:droneInfo>
+        <wpml:droneEnumValue>${drone.id}</wpml:droneEnumValue>
+        <wpml:droneSubEnumValue>0</wpml:droneSubEnumValue>
+      </wpml:droneInfo>
+    </wpml:missionConfig>
+  </Document>
+</kml>`;
+
+
+    wpmz.file("waylines.wpml", waylinesContent);
+    wpmz.file("template.kml", templateContent);
+
+    const content = await zip.generateAsync({ type: "blob" });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(content);
+    link.download = 'Mission_Final.kmz';
+    link.click();
+}
+
+
+
+
+window.onload = updateDrone;
+</script>
+</body>
+</html>
